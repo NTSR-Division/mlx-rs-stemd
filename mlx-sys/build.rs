@@ -769,8 +769,8 @@ fn build_and_link_mlx_c() {
         let found = fs::read_to_string(&manifest)
             .unwrap_or_else(|e| panic!("mlx-sys: reading {}: {e}", manifest.display()));
         assert_eq!(
-            found.trim(),
-            key.trim(),
+            comparable_key(&found),
+            comparable_key(&key),
             "mlx-sys: the prebuilt MLX in {} was built for a different configuration. \
              Rebuild it, or unset MLX_PREBUILT_DIR to build from source.",
             dir.display()
@@ -960,6 +960,35 @@ fn prebuilt_key(cuda: bool, is_msvc: bool) -> String {
         env::var("TARGET").unwrap(),
         cxx,
     )
+}
+
+/// `key` with parenthesized text removed from the `cxx` line, so a distro
+/// package rebuild such as `c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0` reads
+/// as `c++ 11.4.0`.
+fn comparable_key(key: &str) -> String {
+    key.trim()
+        .lines()
+        .map(|line| match line.strip_prefix("cxx ") {
+            Some(cxx) => format!("cxx {}", without_parens(cxx)),
+            None => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `s` without its parenthesized groups, whitespace collapsed.
+fn without_parens(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0u32;
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The first line of `tool --version` that contains `needle`, or "unknown".
