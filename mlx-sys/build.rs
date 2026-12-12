@@ -171,6 +171,7 @@ fn patched_mlx(out_dir: &Path) -> PathBuf {
     patch_tma_on_windows(&dir);
     patch_ptx_cache(&dir);
     patch_host_cache(&dir);
+    patch_delayload_include(&dir);
     dir
 }
 
@@ -476,6 +477,24 @@ fn patch_no_cusolver(dir: &Path) {
             ("mlx/backend/cuda/primitives.cpp", &[(SOLVER_NO_GPU, SOLVER_NO_GPU_PATCHED)]),
         ],
         "no-cuSOLVER",
+    );
+}
+
+/// CMakeLists.txt: a static MLX hands delayload.cpp to every target that links it.
+const DELAYLOAD_SOURCE: &str =
+    "      mlx PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/delayload.cpp>)\n";
+const DELAYLOAD_SOURCE_PATCHED: &str = r#"      mlx PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/delayload.cpp>)
+    # Patched in by mlx-sys: delayload.cpp includes cuda_runtime.h.
+    target_include_directories(
+      mlx PUBLIC "$<BUILD_INTERFACE:${CUDAToolkit_INCLUDE_DIRS}>")
+"#;
+
+/// Give mlx-c the CUDA headers for the delay-load helper it compiles on Windows.
+fn patch_delayload_include(dir: &Path) {
+    apply(
+        dir,
+        &[("mlx/backend/cuda/CMakeLists.txt", &[(DELAYLOAD_SOURCE, DELAYLOAD_SOURCE_PATCHED)])],
+        "delay-load include",
     );
 }
 
