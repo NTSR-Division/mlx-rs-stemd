@@ -4,6 +4,7 @@ use crate::ops::indexing::TryIndexOp;
 use crate::utils::guard::Guarded;
 use crate::utils::IntoOption;
 use crate::{error::Result, Array, ArrayElement, Stream};
+#[cfg(target_vendor = "apple")]
 use mach_sys::mach_time;
 use mlx_internal_macros::generate_macro;
 use std::borrow::Cow;
@@ -49,10 +50,26 @@ pub struct RandomState {
     state: Array,
 }
 
+/// A clock value to seed the default state with.
+#[cfg(target_vendor = "apple")]
+fn seed_from_clock() -> u64 {
+    unsafe { mach_time::mach_approximate_time() }
+}
+
+/// A clock value to seed the default state with. `mach_approximate_time` is Darwin only.
+#[cfg(not(target_vendor = "apple"))]
+fn seed_from_clock() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
 impl RandomState {
     /// Create a new random state with a time-based seed.
     pub fn new() -> Result<Self> {
-        let now = unsafe { mach_time::mach_approximate_time() };
+        let now = seed_from_clock();
         Ok(Self { state: key(now)? })
     }
 
