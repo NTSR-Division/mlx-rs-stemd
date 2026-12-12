@@ -14,8 +14,6 @@ license = "MIT OR Apache-2.0"
 
 description = "Low-level interface and binding generation for the mlx library"
 readme = "README.md"
-# Exposes build-script metadata to dependents as DEP_MLX_* (see README.md).
-links = "mlx"
 
 [package.metadata.docs.rs]
 targets = [
@@ -28,7 +26,9 @@ targets = [
 default = ["accelerate", "metal"]
 
 accelerate = []
+cuda = []
 metal = []
+# Accepted for mlx-rs's `metal-jit` feature; build.rs builds compiled kernels either way.
 metal-jit = ["metal"]
 
 [dependencies]
