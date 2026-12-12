@@ -209,6 +209,7 @@ pub fn scaled_dot_product_attention<'a>(
             keys.as_ref().as_ptr(),
             values.as_ref().as_ptr(),
             scale,
+            -1,
             mask_mode.as_ptr(),
             mask_arr,
             sinks

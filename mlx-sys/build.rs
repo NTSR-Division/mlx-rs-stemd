@@ -101,7 +101,7 @@ fn patched_cutlass(out_dir: &Path) -> Option<PathBuf> {
 
 /// The MLX this crate builds. Must track the GIT_TAG of the `mlx`
 /// FetchContent_Declare in src/mlx-c/CMakeLists.txt.
-const MLX_TAG: &str = "v0.32.4";
+const MLX_TAG: &str = "v0.32.5";
 
 /// Where a completed build records that every FetchContent dependency is
 /// present in OUT_DIR, so later configures can skip downloading them.
@@ -282,10 +282,10 @@ bool is_available() {
 "#;
 
 /// allocator.cpp: on Windows the limit reads the device's memory pool.
-const ALLOC_WDDM: &str = r#"size_t CudaAllocator::get_memory_limit() {
+const ALLOC_WDDM: &str = r#"size_t CudaAllocator::memory_limit_locked() {
 #ifdef _WIN32
 "#;
-const ALLOC_WDDM_PATCHED: &str = r#"size_t CudaAllocator::get_memory_limit() {
+const ALLOC_WDDM_PATCHED: &str = r#"size_t CudaAllocator::memory_limit_locked() {
   if (!has_cuda_device()) {
     return memory_limit_;
   }
@@ -633,6 +633,7 @@ const ALLOC_H_CACHE_PATCHED: &str =
 const ALLOC_H_HELPERS: &str = "  void free_cuda_buffer(CudaBuffer* buf);\n";
 const ALLOC_H_HELPERS_PATCHED: &str = r#"  void free_cuda_buffer(CudaBuffer* buf);
   BufferCache<CudaBuffer>& cache_for(int device);
+  size_t cached_size() const;
   void release_cached(size_t bytes);
 "#;
 
@@ -653,16 +654,27 @@ const ALLOC_CTOR_PATCHED: &str = r#"    : buffer_cache_(
 "#;
 const ALLOC_REUSE: &str = "  CudaBuffer* buf = buffer_cache_.reuse_from_cache(size);\n";
 const ALLOC_REUSE_PATCHED: &str = "  CudaBuffer* buf = cache_for(device).reuse_from_cache(size);\n";
-const ALLOC_PRESSURE: &str = "      buffer_cache_.release_cached_buffers(mem_to_free);\n";
-const ALLOC_PRESSURE_PATCHED: &str = "      release_cached(mem_to_free);\n";
-const ALLOC_TRIM: &str =
-    "    buffer_cache_.release_cached_buffers(get_cache_memory() - max_pool_size_);\n";
-const ALLOC_TRIM_PATCHED: &str = "    release_cached(get_cache_memory() - max_pool_size_);\n";
-const ALLOC_RECYCLE: &str = "    buffer_cache_.recycle_to_cache(buf);\n";
-const ALLOC_RECYCLE_PATCHED: &str = "    cache_for(buf->device).recycle_to_cache(buf);\n";
+const ALLOC_PRESSURE_SIZE: &str = "    auto cache_size = buffer_cache_.cache_size();\n";
+const ALLOC_PRESSURE_SIZE_PATCHED: &str = "    auto cache_size = cached_size();\n";
+const ALLOC_PRESSURE: &str = "      buffer_cache_.release_cached_buffers(mem_required - limit);\n";
+const ALLOC_PRESSURE_PATCHED: &str = "      release_cached(mem_required - limit);\n";
+const ALLOC_TRIM: &str = r#"  if (buffer_cache_.cache_size() > max_pool_size_) {
+    buffer_cache_.release_cached_buffers(
+        buffer_cache_.cache_size() - max_pool_size_);
+  }
+"#;
+const ALLOC_TRIM_PATCHED: &str = r#"  if (cached_size() > max_pool_size_) {
+    release_cached(cached_size() - max_pool_size_);
+  }
+"#;
+const ALLOC_RECYCLE: &str = r#"  if (buffer_cache_.cache_size() < max_pool_size_) {
+    buffer_cache_.recycle_to_cache(buf);
+"#;
+const ALLOC_RECYCLE_PATCHED: &str = r#"  if (cached_size() < max_pool_size_) {
+    cache_for(buf->device).recycle_to_cache(buf);
+"#;
 const ALLOC_CACHE_SIZE: &str = "  return buffer_cache_.cache_size();\n";
-const ALLOC_CACHE_SIZE_PATCHED: &str =
-    "  return buffer_cache_.cache_size() + host_cache_.cache_size();\n";
+const ALLOC_CACHE_SIZE_PATCHED: &str = "  return cached_size();\n";
 const ALLOC_CLEAR: &str = "    buffer_cache_.clear();\n";
 const ALLOC_CLEAR_PATCHED: &str = "    buffer_cache_.clear();\n    host_cache_.clear();\n";
 const ALLOC_HELPERS: &str = "// This must be called with mutex_ acquired\n";
@@ -672,6 +684,11 @@ const ALLOC_HELPERS_PATCHED: &str = r#"// Patched in by mlx-sys: without managed
 BufferCache<CudaBuffer>& CudaAllocator::cache_for(int device) {
   return (device == -1 && !supports_managed_memory()) ? host_cache_
                                                       : buffer_cache_;
+}
+
+// This must be called with mutex_ acquired.
+size_t CudaAllocator::cached_size() const {
+  return buffer_cache_.cache_size() + host_cache_.cache_size();
 }
 
 // Frees host buffers first. This must be called with mutex_ acquired.
@@ -711,6 +728,7 @@ fn patch_host_cache(dir: &Path) {
                 &[
                     (ALLOC_CTOR, ALLOC_CTOR_PATCHED),
                     (ALLOC_REUSE, ALLOC_REUSE_PATCHED),
+                    (ALLOC_PRESSURE_SIZE, ALLOC_PRESSURE_SIZE_PATCHED),
                     (ALLOC_PRESSURE, ALLOC_PRESSURE_PATCHED),
                     (ALLOC_TRIM, ALLOC_TRIM_PATCHED),
                     (ALLOC_RECYCLE, ALLOC_RECYCLE_PATCHED),
@@ -1219,6 +1237,7 @@ fn link_cuda(is_windows: bool, prebuilt: bool) {
                 .std("c++20")
                 .file(&shim_path)
                 .include(&mlx_src)
+                .include(cuda_path.join("include"))
                 .compile("mlx_delayload");
             println!("cargo:warning=mlx-sys: compiled delay-load helper");
         } else {
