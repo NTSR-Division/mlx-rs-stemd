@@ -14,8 +14,10 @@ mod shapes;
 mod sort;
 
 pub mod indexing;
+pub mod windows;
 
 pub use arithmetic::*;
+pub use conversion::*;
 pub use convolution::*;
 pub use cumulative::*;
 pub use factory::*;
